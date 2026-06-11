@@ -58,6 +58,16 @@ uvicorn main:app --reload --port 8001
 npm run dev
 ```
 
+Mặc định frontend chạy tại http://localhost:3002 và **proxy** mọi request `/api/*` sang backend tại http://localhost:8001, nên trên Network tab bạn vẫn thấy URL là `http://localhost:3002/api/search?...` — đây là đúng, request được Vite chuyển tiếp tới backend.
+
+Nếu bạn chạy **backend ở port khác** (vd. Docker backend tại 8021) và muốn frontend gọi trực tiếp tới backend đó, tạo/sửa file `.env` tại thư mục gốc và thêm:
+
+```bash
+VITE_API_BASE=http://localhost:8021/api
+```
+
+Sau đó chạy lại `npm run dev`. Khi đó API sẽ gọi thẳng tới `http://localhost:8021/api/search?...` thay vì qua proxy 3002.
+
 ## API
 
 - `GET /api/sources` – Danh sách nguồn đã load và số dòng.
@@ -83,7 +93,7 @@ Tìm kiếm không phân biệt hoa thường, tìm trong mọi cột (nhan đ�
 ### Cấu trúc Docker
 
 - **frontend**: Build Vite → nginx, cổng **8019**.
-- **backend**: FastAPI, cổng **8020**. **Dữ liệu Excel/CSV đã nhúng** trong repo (`backend/data/`), được copy vào image tại `/data` — deploy xong là dùng được, không cần mount volume.
+- **backend**: FastAPI, cổng **8021**. **Dữ liệu Excel/CSV đã nhúng** trong repo (`backend/data/`), được copy vào image tại `/data` — deploy xong là dùng được, không cần mount volume.
 
 ### Deploy qua Git repository trong Portainer
 
@@ -93,7 +103,7 @@ Tìm kiếm không phân biệt hoa thường, tìm trong mọi cột (nhan đ�
    - **Repository URL**: `https://github.com/Lampx83/LibrarySearch.git`
    - **Compose path**: `docker-compose.yml`
    - **Branch**: `main`
-4. (Tùy chọn) **Environment variables**: `HTTP_PORT` (8019), `BACKEND_PORT` (8020).
+4. (Tùy chọn) **Environment variables**: `HTTP_PORT` (8019), `BACKEND_PORT` (8021).
 5. **Deploy the stack**. Dữ liệu đã nằm trong image, không cần cấu hình thêm.
 
 ### Dữ liệu Excel/CSV (tùy chọn)
@@ -114,15 +124,15 @@ Chỉ xảy ra nếu backend không đọc được file nào (vd. bạn mount v
 ### Truy cập ứng dụng
 
 - **Giao diện (frontend)**: `http://<máy-chủ>:8019` (vd. `http://101.96.66.232:8019`).
-- **API (backend)**: `http://<máy-chủ>:8020` — dùng cho AI Portal (apiProxyTarget). VD: `http://101.96.66.232:8020`.
+- **API (backend)**: `http://<máy-chủ>:8021` — dùng cho AI Portal (apiProxyTarget). VD: `http://101.96.66.232:8021`.
 
 ### Kết nối AI Portal với bản deploy trên Portainer
 
 1. Trong AI Portal: **Cài đặt** → **Cài đặt công cụ** → tool **Tra cứu tài liệu thư viện** (đã cài từ package zip) → **Cấu hình**.
-2. **API Proxy Target (URL)**: nhập **địa chỉ backend**, cổng **8020**, ví dụ:
-   - `http://101.96.66.232:8020` (không thêm `/api` — Portal sẽ gọi `/api/sources`, `/api/search` tới URL này).
-   - Hoặc `http://<IP-máy-chủ>:8020` nếu khác IP.
-3. Lưu. Portal sẽ proxy mọi request từ iframe tới backend tại cổng 8020.
+2. **API Proxy Target (URL)**: nhập **địa chỉ backend**, cổng **8021**, ví dụ:
+   - `http://101.96.66.232:8021` (không thêm `/api` — Portal sẽ gọi `/api/sources`, `/api/search` tới URL này).
+   - Hoặc `http://<IP-máy-chủ>:8021` nếu khác IP.
+3. Lưu. Portal sẽ proxy mọi request từ iframe tới backend tại cổng 8021.
 
 **Chạy bằng docker-compose tại máy (không dùng Portainer):**
 
@@ -130,9 +140,9 @@ Chỉ xảy ra nếu backend không đọc được file nào (vd. bạn mount v
 git clone https://github.com/Lampx83/LibrarySearch.git
 cd LibrarySearch
 cp .env.docker.example .env
-# Chỉnh .env: HTTP_PORT=8019, BACKEND_PORT=8020, LIBRARY_DATA_DIR (hoặc mount volume)
+# Chỉnh .env: HTTP_PORT=8019, BACKEND_PORT=8021, LIBRARY_DATA_DIR (hoặc mount volume)
 docker compose up -d --build
-# Giao diện: http://localhost:8019 — API: http://localhost:8020
+# Giao diện: http://localhost:8019 — API: http://localhost:8021
 ```
 
 ---
@@ -159,7 +169,7 @@ Tạo file **`dist/library-search-app-package.zip`** (manifest + public/ trong z
 1. Đăng nhập AI Portal với tài khoản admin.
 2. Vào **Cài đặt** → **Cài đặt ứng dụng từ file** → chọn **`library-search-app-package.zip`** (trong thư mục `dist/`) → Cài đặt.
 3. Vào **Cài đặt công cụ** → chọn tool **Tra cứu tài liệu thư viện** (alias: `library-search`) → **Chỉnh sửa**.
-4. Trong **config_json** có thể thêm key `apiProxyTarget` = URL backend (vd. `http://101.96.66.232:8020`). Nếu cài từ file zip chuẩn của ứng dụng, **apiProxyTarget** đã được đặt mặc định là `http://101.96.66.232:8020` (backend LibrarySearch trên Portainer). Lưu.
+4. Trong **config_json** có thể thêm key `apiProxyTarget` = URL backend (vd. `http://101.96.66.232:8021`). Nếu cài từ file zip chuẩn của ứng dụng, **apiProxyTarget** đã được đặt mặc định là `http://101.96.66.232:8021` (backend LibrarySearch trên Portainer). Lưu.
 
 ### Bước 3: Chạy backend LibrarySearch
 

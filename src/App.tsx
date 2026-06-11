@@ -1,9 +1,28 @@
 import { BookOpen, Search, Loader2, Copy, History, Sparkles, BookMarked, Download, ArrowUpDown, Printer, Share2, FileText } from "lucide-react"
 import { useEffect, useState, useRef, useCallback, useMemo } from "react"
 
-// Khi nhúng trong AI Portal: Portal inject window.__DATA_API_BASE__ = /base-path/api/apps/library-search
-const API =
-  (typeof window !== "undefined" && (window as unknown as { __DATA_API_BASE__?: string }).__DATA_API_BASE__) || "/api"
+// API base:
+// - Khi nhúng trên AI Portal: dùng base do Portal tiêm (window.__DATA_API_BASE__),
+//   cùng origin https → đi qua proxy /api/apps/library-search (tránh mixed-content).
+// - Standalone (nginx): "/api" (nginx proxy /api → backend).
+// - Dev (vite :3002): set VITE_API_BASE trong .env.
+const API: string =
+  (typeof window !== "undefined" &&
+    ((window as unknown as { __DATA_API_BASE__?: string }).__DATA_API_BASE__ ||
+      (window as unknown as { __WRITE_API_BASE__?: string }).__WRITE_API_BASE__)) ||
+  (import.meta as unknown as { env?: { VITE_API_BASE?: string } }).env?.VITE_API_BASE ||
+  "/api"
+
+// Tìm kiếm qua POST body (không dùng query string) để hoạt động khi nhúng:
+// proxy của AI Portal forward body nhưng bỏ query string của request GET.
+function fetchSearch(q: string, source: string | null, limit: number): Promise<Response> {
+  return fetch(API + "/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ q, source: source || null, limit }),
+  })
+}
+
 const DEBOUNCE_MS = 400
 const SUGGEST_DEBOUNCE_MS = 220
 const RECENT_KEY = "library-search-recent"
@@ -181,10 +200,8 @@ export default function App() {
         setQuery(q)
         setSearchQuery(q)
         if (src) setSourceFilter(src)
-        const sp = new URLSearchParams({ q, limit: String(LIMIT) })
-        if (src) sp.set("source", src)
         setLoading(true)
-        fetch(API + "/search?" + sp).then((r) => r.json()).then((d) => { setResults(d.results || []); setPerSource(d.per_source || []); setLoading(false) }).catch(() => setLoading(false))
+        fetchSearch(q, src || null, LIMIT).then((r) => r.json()).then((d) => { setResults(d.results || []); setPerSource(d.per_source || []); setLoading(false) }).catch(() => setLoading(false))
       }
     }
   }, [sources.length])
@@ -245,9 +262,7 @@ export default function App() {
       setSearchQuery(term)
       setLoading(true)
       setError(null)
-      const params = new URLSearchParams({ q: term, limit: String(limitOverride ?? LIMIT) })
-      if (appendSource && sourceFilter) params.set("source", sourceFilter)
-      fetch(API + "/search?" + params)
+      fetchSearch(term, appendSource && sourceFilter ? sourceFilter : null, limitOverride ?? LIMIT)
         .then(async (r) => {
           if (!r.ok) {
             if (r.status === 503) {

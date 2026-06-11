@@ -1,5 +1,5 @@
 # LibrarySearch - Deploy standalone (Portainer / docker-compose)
-# Frontend: 8019. Backend: 8020. Dữ liệu Excel/CSV nhúng trong image (backend/data → /data).
+# Frontend: 8019. Backend: 8021. Dữ liệu Excel/CSV nhúng trong image (backend/data → /data).
 # Muốn dùng dữ liệu khác: bỏ comment volumes và mount thư mục host.
 
 services:
