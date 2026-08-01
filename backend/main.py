@@ -20,18 +20,91 @@ load_dotenv()
 _DEFAULT_BUNDLED = (Path(__file__).resolve().parent / "data").as_posix()
 DATA_DIR = os.environ.get("LIBRARY_DATA_DIR", _DEFAULT_BUNDLED)
 
-# Danh sách file mặc định (tên file)
-DEFAULT_FILES = [
-    "Danh mục ebook & eTextbook ProQuest.xlsx",
-    "Ebook Springer.xlsx",
-    "Elsevier.xlsx",
-    "Emerald Insight.xlsx",
-    "IGPublishing.xlsx",
-    "Journal SAGE.xlsx",
-    "ProQuest Central NEU.xlsx",
-    "Sách in ngoại văn(Sheet1).csv",
-    "Sách in Việt văn(Sheet1).csv",
+# Không hard-code danh sách file: tự quét MỌI file .xlsx/.csv trong DATA_DIR (mỗi sheet = 1 nguồn).
+# Cột chuẩn tổng hợp từ mọi schema (MARC sách, KBART vendor, DSpace dc.* thư viện số) để hiển thị/tìm nhất quán.
+# Thứ tự ứng viên = ưu tiên; lấy giá trị non-empty đầu tiên. So khớp theo TÊN CỘT chuẩn hóa (chính xác).
+CANONICAL_FIELDS: dict[str, list[str]] = {
+    "Nhan đề": [
+        "nhan đề", "tên sách", "title", "publication_title", "tên tạp chí",
+        "tên tạp chí (cập nhật 2025)", "tên học phần",
+        "dc.title[vi]", "dc.title[]", "dc.title", "dc.title.alternative[vi]",
+    ],
+    "Tác giả": [
+        "tác giả", "tác giả /\nlần xuất bản", "author", "author/editor", "first_author",
+        "dc.contributor.author[]", "dc.contributor.author",
+    ],
+    "Chủ đề": [
+        "chủ đề", "chủ đề (cập nhật 2025)", "chủ đề/từ khóa", "subject", "subjects",
+        "từ khóa", "major.name", "dc.subject[vi]", "dc.subject[]", "dc.subject",
+    ],
+    "Năm XB": [
+        "năm xb", "năm xuất bản", "publication year", "dc.date.issued[]", "dc.date.issued",
+    ],
+    "Link": [
+        "url", "link", "title_url", "dc.identifier.uri[vi]", "dc.identifier.uri[]",
+        "dc.identifier.uri", "dc.relation.uri",
+    ],
+    "Người hướng dẫn": [
+        "người hướng dẫn", "dc.contributor.advisor[]", "dc.contributor.advisor",
+    ],
+    "Nhà xuất bản": [
+        "nhà xuất bản", "nxb", "dc.publisher[vi]", "dc.publisher[]", "dc.publisher",
+    ],
+    "Loại tài liệu": [
+        "loại tài liệu", "loại", "dc.type[vi]", "dc.type[]", "dc.type",
+    ],
+    "Mã tài liệu": [
+        "dc.identifier.barcode[]", "dc.identifier.barcode",
+    ],
+    "Tóm tắt": [
+        "tóm tắt", "dc.description.abstract[]", "dc.description.abstract",
+    ],
+}
+
+# Ẩn các cột metadata kỹ thuật khỏi hiển thị (đã gộp phần hữu ích sang cột tiếng Việt ở trên).
+# Vẫn tìm kiếm được vì search dùng blob riêng, không phụ thuộc cột hiển thị.
+_HIDE_COL_PREFIXES = ("dc.", "dspace.", "relation.", "person.", "neu.", "dlc.")
+_HIDE_COL_EXACT = {"major.code", "major.name", "subject.code", "specialization.name"}
+
+
+def _is_hidden_col(name: str) -> bool:
+    n = _normalize_text(name)
+    return n.startswith(_HIDE_COL_PREFIXES) or n in _HIDE_COL_EXACT
+
+# Giới hạn độ dài blob/dòng (ký tự) để chặn RAM khi có cột tóm tắt/mục lục dài (luận văn).
+MAX_BLOB_CHARS = 3000
+
+# Nhóm hiển thị (tab) — gộp 25 nguồn về ~8 loại dễ nhìn. Thứ tự = thứ tự tab.
+CATEGORY_ORDER = [
+    "Sách in", "Ebook / CSDL", "Tạp chí", "Luận văn", "Luận án",
+    "Chuyên đề TN", "NCKH", "Học liệu mở (OER)", "Khác",
 ]
+
+
+def _categorize(name: str) -> str:
+    """Suy ra nhóm hiển thị (tab) từ tên nguồn/sheet."""
+    n = _normalize_text(name)
+    if "luận án" in n:
+        return "Luận án"
+    if "luận văn" in n:
+        return "Luận văn"
+    if "chuyên đề" in n:
+        return "Chuyên đề TN"
+    if "oer" in n or "học liệu mở" in n:
+        return "Học liệu mở (OER)"
+    if "nckh" in n:
+        return "NCKH"
+    if "tạp chí" in n or "journal" in n or "sage" in n or "emerald" in n:
+        return "Tạp chí"
+    if n.startswith("sách") or "sách tiếng" in n or "sách in" in n:
+        return "Sách in"
+    if any(k in n for k in ("proquest", "springer", "elsevier", "igpublish", "cambridge", "ebook", "etextbook")):
+        return "Ebook / CSDL"
+    return "Khác"
+
+
+# Số bản ghi tối đa trả về cho MỖI nhóm (để tab nào cũng có nội dung, không bị nhóm khác chiếm hết).
+PER_CATEGORY_CAP = 80
 
 app = FastAPI(title="Tra cứu tài liệu thư viện", version="1.0.0")
 
@@ -91,6 +164,60 @@ def _safe_read_excel(path: Path) -> pd.DataFrame | None:
         return None
 
 
+def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Mọi cột thành chuỗi, strip, bỏ 'nan'."""
+    df.columns = [str(c) for c in df.columns]
+    for c in df.columns:
+        col = df[c].fillna("").astype(str)
+        col = col.str.strip().replace(r"^nan$", "", regex=True)
+        # Excel đọc số nguyên (năm, barcode) thành float -> bỏ đuôi '.0' (vd 2010.0 -> 2010).
+        col = col.str.replace(r"^(\d+)\.0$", r"\1", regex=True)
+        df[c] = col
+    return df
+
+
+def _synthesize_canonical(df: pd.DataFrame) -> pd.DataFrame:
+    """Thêm cột chuẩn (Nhan đề/Tác giả/...) coalesce từ các schema khác nhau, nếu chưa có."""
+    norm_map = {_normalize_text(str(c)): c for c in df.columns}
+    for canon, cands in CANONICAL_FIELDS.items():
+        if canon in df.columns and (df[canon].astype(str).str.strip() != "").any():
+            continue
+        val: pd.Series | None = None
+        for cand in cands:
+            c = norm_map.get(cand)
+            if c is None:
+                continue
+            cur = df[c].astype(str).str.strip()
+            val = cur.copy() if val is None else val.where(val != "", cur)
+        if val is not None and (val != "").any():
+            df[canon] = val
+    return df
+
+
+def _build_blob(df: pd.DataFrame) -> pd.Series:
+    """Chuỗi tìm kiếm đã chuẩn hóa/dòng. Cột chuẩn (tên/tác giả/chủ đề/năm) ĐƯA LÊN ĐẦU rồi
+    mới tới các cột còn lại, sau đó cắt MAX_BLOB_CHARS — để tiêu đề luôn còn trong cửa sổ tìm kiếm
+    kể cả dòng DSpace có tóm tắt/mục lục rất dài đứng trước."""
+    lead_cols = [c for c in CANONICAL_FIELDS if c in df.columns]
+    rest_cols = [c for c in df.columns if c not in lead_cols and not str(c).startswith("_")]
+    ordered = lead_cols + rest_cols
+
+    def join_row(r: pd.Series) -> str:
+        s = " ".join(v for v in (r[c] for c in ordered) if v and str(v).lower() != "nan")
+        return _normalize_text(s[:MAX_BLOB_CHARS])
+
+    return df[ordered].apply(join_row, axis=1)
+
+
+def _add_source(idx: int, name: str, df: pd.DataFrame | None) -> None:
+    if df is None or df.empty:
+        return
+    df = _clean_df(df)
+    df = _synthesize_canonical(df)
+    source_id = str(idx) + "_" + re.sub(r"[^\w\-]", "_", name)[:40]
+    _sources[source_id] = {"name": name, "df": df, "blob": _build_blob(df), "category": _categorize(name)}
+
+
 def _load_sources() -> dict[str, dict[str, Any]]:
     global _sources
     if _sources:
@@ -98,24 +225,25 @@ def _load_sources() -> dict[str, dict[str, Any]]:
     root = Path(DATA_DIR)
     if not root.exists():
         return {}
-    for i, filename in enumerate(DEFAULT_FILES):
-        path = root / filename
-        if not path.exists():
+    idx = 0
+    for path in sorted(root.iterdir()):
+        if path.name.startswith("~$") or path.name.startswith("."):
             continue
-        name = path.stem
-        df = None
-        if path.suffix.lower() == ".csv":
-            df = _safe_read_csv(path)
-        elif path.suffix.lower() in (".xlsx", ".xls"):
-            df = _safe_read_excel(path)
-        if df is not None and not df.empty:
-            # Chuẩn hóa: mọi cột thành chuỗi, không để nan; chuẩn Unicode
-            for c in df.columns:
-                col = df[c].fillna("").astype(str)
-                col = col.str.strip().replace(r"^nan$", "", regex=True)
-                df[c] = col
-            source_id = str(i) + "_" + re.sub(r"[^\w\-]", "_", name)[:40]
-            _sources[source_id] = {"name": name, "df": df}
+        suf = path.suffix.lower()
+        try:
+            if suf == ".csv":
+                _add_source(idx, path.stem, _safe_read_csv(path))
+                idx += 1
+            elif suf in (".xlsx", ".xls"):
+                # Đọc TẤT CẢ sheet; workbook nhiều sheet -> mỗi sheet 1 nguồn (đặt tên theo sheet).
+                sheets = pd.read_excel(path, sheet_name=None, engine="openpyxl")
+                multi = len(sheets) > 1
+                for sname, df in sheets.items():
+                    name = str(sname).strip() if multi else path.stem
+                    _add_source(idx, name, df)
+                    idx += 1
+        except Exception:
+            continue
     _build_suggestion_terms()
     return _sources
 
@@ -164,9 +292,12 @@ def _build_suggestion_terms() -> None:
 def _row_to_record(source_id: str, source_name: str, row: pd.Series) -> dict:
     rec = {"_source_id": source_id, "_source_name": source_name}
     for k, v in row.items():
+        ks = str(k).strip()
+        if ks.startswith("_") or _is_hidden_col(ks):  # bỏ cột nội bộ (_blob) + metadata kỹ thuật (dc.*, ...)
+            continue
         val = str(v).strip() if pd.notna(v) else ""
         if val and val.lower() != "nan":
-            rec[str(k).strip()] = val
+            rec[ks] = val
     return rec
 
 
@@ -213,37 +344,55 @@ def search(
     if not terms:
         return {"query": q, "total": 0, "results": [], "per_source": []}
     terms_escaped = [re.escape(t) for t in terms]
-    results: list[dict] = []
+
+    # Quét MỌI nguồn (không thoát sớm) để đếm đầy đủ theo nhóm/tab.
+    # Mỗi nhóm giữ tối đa PER_CATEGORY_CAP bản ghi để tab nào cũng có nội dung.
     per_source: list[dict] = []
+    cat_counts: dict[str, int] = {}
+    cat_records: dict[str, list[dict]] = {}
 
     for sid, data in sources.items():
         if source and sid != source:
             continue
         df = data["df"]
         name = data["name"]
-        # Với mỗi từ: ít nhất một cột chứa từ đó => term_mask. Kết quả: tất cả term_mask đều True.
+        blob = data["blob"]  # chuỗi tìm kiếm đã chuẩn hóa/dòng (precompute lúc load)
+        cat = data.get("category", "Khác")
+        # Mỗi từ phải xuất hiện trong blob của dòng (AND across terms, bất kỳ cột nào).
         mask = pd.Series([True] * len(df), index=df.index)
         for term in terms_escaped:
-            term_found = pd.Series([False] * len(df), index=df.index)
-            for col in df.columns:
-                normalized = df[col].fillna("").astype(str).str.strip()
-                normalized = normalized.apply(lambda x: _normalize_text(x) if x else "")
-                term_found |= normalized.str.contains(term, na=False, regex=True)
-            mask &= term_found
+            mask &= blob.str.contains(term, na=False, regex=True)
+        n_hits = int(mask.sum())
+        if n_hits == 0:
+            continue
         hits = df[mask]
-        count = 0
-        remaining = limit - len(results)
-        for _, row in hits.head(remaining).iterrows():
-            results.append(_row_to_record(sid, name, row))
-            count += 1
-            if len(results) >= limit:
-                break
-        if len(hits) > 0:
-            per_source.append({"_source_id": sid, "_source_name": name, "count": len(hits)})
-        if len(results) >= limit:
-            break
+        cat_counts[cat] = cat_counts.get(cat, 0) + n_hits
+        per_source.append({"_source_id": sid, "_source_name": name, "category": cat, "count": n_hits})
+        bucket = cat_records.setdefault(cat, [])
+        need = PER_CATEGORY_CAP - len(bucket)
+        if need > 0:
+            for _, row in hits.head(need).iterrows():
+                rec = _row_to_record(sid, name, row)
+                rec["_category"] = cat
+                bucket.append(rec)
 
-    return {"query": q, "total": len(results), "results": results, "per_source": per_source}
+    # Gộp kết quả theo thứ tự nhóm; đếm nhóm để dựng tab.
+    results: list[dict] = []
+    per_category: list[dict] = []
+    for cat in CATEGORY_ORDER:
+        if cat_counts.get(cat):
+            results.extend(cat_records.get(cat, []))
+            per_category.append({"category": cat, "count": cat_counts[cat]})
+    total = sum(cat_counts.values())
+
+    return {
+        "query": q,
+        "total": total,               # tổng số bản ghi khớp (tất cả nhóm)
+        "returned": len(results),     # số bản ghi thực trả về (đã cap theo nhóm)
+        "results": results,
+        "per_category": per_category,  # [{category, count}] để dựng tab
+        "per_source": per_source,
+    }
 
 
 class SearchBody(BaseModel):

@@ -31,7 +31,7 @@ const LIMIT = 150
 
 type Source = { id: string; name: string; rows: number }
 type SearchResult = Record<string, string>
-type PerSource = { _source_id: string; _source_name: string; count: number }
+type PerCategory = { category: string; count: number }
 
 // Cột ưu tiên hiển thị trước (tên sách, tác giả, nhan đề...)
 const PRIORITY_KEYS = [
@@ -165,7 +165,8 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("")
   const [sourceFilter, setSourceFilter] = useState<string>("")
   const [results, setResults] = useState<SearchResult[]>([])
-  const [perSource, setPerSource] = useState<PerSource[]>([])
+  const [perCategory, setPerCategory] = useState<PerCategory[]>([])
+  const [activeTab, setActiveTab] = useState<string>("") // "" = Tất cả
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [recent, setRecent] = useState<string[]>([])
@@ -201,7 +202,7 @@ export default function App() {
         setSearchQuery(q)
         if (src) setSourceFilter(src)
         setLoading(true)
-        fetchSearch(q, src || null, LIMIT).then((r) => r.json()).then((d) => { setResults(d.results || []); setPerSource(d.per_source || []); setLoading(false) }).catch(() => setLoading(false))
+        fetchSearch(q, src || null, LIMIT).then((r) => r.json()).then((d) => { setResults(d.results || []); setPerCategory(d.per_category || []); setActiveTab(""); setLoading(false) }).catch(() => setLoading(false))
       }
     }
   }, [sources.length])
@@ -280,14 +281,15 @@ export default function App() {
         })
         .then((data) => {
           setResults(data.results || [])
-          setPerSource(data.per_source || [])
+          setPerCategory(data.per_category || [])
+          setActiveTab("")
           setLoading(false)
           saveRecentQuery(term)
         })
         .catch((e) => {
           setError(e.message || "Lỗi tìm kiếm")
           setResults([])
-          setPerSource([])
+          setPerCategory([])
           setLoading(false)
         })
     },
@@ -302,7 +304,7 @@ export default function App() {
       if (searchQuery && q.length === 0) {
         setSearchQuery("")
         setResults([])
-        setPerSource([])
+        setPerCategory([])
       }
       return
     }
@@ -348,6 +350,13 @@ export default function App() {
     return results
   }, [results, sortBy])
 
+  // Lọc theo tab đang chọn (activeTab rỗng = Tất cả)
+  const displayedResults = useMemo(
+    () => (activeTab ? sortedResults.filter((r) => r._category === activeTab) : sortedResults),
+    [sortedResults, activeTab]
+  )
+  const totalHits = useMemo(() => perCategory.reduce((s, c) => s + c.count, 0), [perCategory])
+
   const shareUrl =
     typeof window !== "undefined" && searchQuery
       ? `${window.location.origin}${window.location.pathname}?q=${encodeURIComponent(searchQuery)}${sourceFilter ? "&source=" + encodeURIComponent(sourceFilter) : ""}`
@@ -369,7 +378,7 @@ export default function App() {
           setQuery("")
           setSearchQuery("")
           setResults([])
-          setPerSource([])
+          setPerCategory([])
         }
       }
     }
@@ -506,11 +515,25 @@ export default function App() {
           <div className="mt-4 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/30 px-4 py-3 text-sm text-amber-800 dark:text-amber-200">{error}</div>
         )}
 
-        {/* Số kết quả theo nguồn */}
-        {searchQuery && perSource.length > 0 && (
-          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-stone-500">
-            {perSource.map((p) => (
-              <span key={p._source_id}><span className="font-medium text-stone-600">{p._source_name}</span> {p.count}</span>
+        {/* Tab theo loại tài liệu */}
+        {searchQuery && perCategory.length > 0 && (
+          <div className="mt-5 flex flex-wrap gap-2 border-b border-stone-200 dark:border-stone-700 pb-px">
+            <button
+              type="button"
+              onClick={() => setActiveTab("")}
+              className={`rounded-t-lg px-3 py-1.5 text-sm font-medium transition-colors ${activeTab === "" ? "bg-brand/10 text-brand ring-1 ring-brand/20" : "text-stone-500 hover:text-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800"}`}
+            >
+              Tất cả <span className="ml-1 text-xs opacity-70">{totalHits.toLocaleString("vi")}</span>
+            </button>
+            {perCategory.map((c) => (
+              <button
+                key={c.category}
+                type="button"
+                onClick={() => setActiveTab(c.category)}
+                className={`rounded-t-lg px-3 py-1.5 text-sm font-medium transition-colors ${activeTab === c.category ? "bg-brand/10 text-brand ring-1 ring-brand/20" : "text-stone-500 hover:text-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800"}`}
+              >
+                {c.category} <span className="ml-1 text-xs opacity-70">{c.count.toLocaleString("vi")}</span>
+              </button>
             ))}
           </div>
         )}
@@ -520,10 +543,10 @@ export default function App() {
           <section className="mt-6">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
               <h2 className="text-base font-semibold text-stone-700">
-                Kết quả &quot;{searchQuery}&quot; · {results.length} bản ghi
+                Kết quả &quot;{searchQuery}&quot; · {activeTab || "Tất cả"} · {(activeTab ? (perCategory.find((c) => c.category === activeTab)?.count ?? displayedResults.length) : totalHits).toLocaleString("vi")} bản ghi
               </h2>
               <div className="flex flex-wrap items-center gap-1.5 print:hidden">
-                <button type="button" onClick={() => exportResultsToCSV(results, `tra-cuu-${searchQuery.slice(0, 30).replace(/\s+/g, "-")}.csv`)} disabled={results.length === 0} className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-800 px-2.5 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 disabled:opacity-50" title="Xuất CSV"><Download className="h-4 w-4" /> CSV</button>
+                <button type="button" onClick={() => exportResultsToCSV(displayedResults, `tra-cuu-${searchQuery.slice(0, 30).replace(/\s+/g, "-")}.csv`)} disabled={displayedResults.length === 0} className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-800 px-2.5 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 disabled:opacity-50" title="Xuất CSV"><Download className="h-4 w-4" /> CSV</button>
                 <button type="button" onClick={() => setSortBy(sortBy === "title" ? "source" : "title")} className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-800 px-2.5 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700" title="Sắp xếp"><ArrowUpDown className="h-4 w-4" /> {sortBy === "title" ? "A→Z" : "Nguồn"}</button>
                 <button type="button" onClick={() => window.print()} disabled={results.length === 0} className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-800 px-2.5 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 disabled:opacity-50" title="In"><Printer className="h-4 w-4" /> In</button>
                 <button type="button" onClick={copyShareLink} disabled={!shareUrl} className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-800 px-2.5 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 disabled:opacity-50" title="Chia sẻ link"><Share2 className="h-4 w-4" /> Chia sẻ</button>
@@ -535,7 +558,7 @@ export default function App() {
               </div>
             )}
             <div className="mt-4 space-y-4">
-              {sortedResults.map((row) => {
+              {displayedResults.map((row) => {
                 const originalIdx = results.indexOf(row)
                 return (
                 <article
