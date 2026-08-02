@@ -501,7 +501,7 @@ export default function App() {
                   key={s.id}
                   type="button"
                   onClick={() => setSourceFilter(sourceFilter === s.id ? "" : s.id)}
-                  className={`max-w-[11rem] truncate rounded-lg px-3 py-1.5 text-xs font-medium ${sourceFilter === s.id ? "bg-brand text-white shadow-sm" : "bg-stone-100 dark:bg-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-600"}`}
+                  className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium ${sourceFilter === s.id ? "bg-brand text-white shadow-sm" : "bg-stone-100 dark:bg-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-600"}`}
                   title={s.name}
                 >
                   {s.name.replace(/\(Sheet1\)$/, "")} ({s.rows})
