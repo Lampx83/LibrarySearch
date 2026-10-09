@@ -427,13 +427,13 @@ export default function App() {
           </div>
           {showSuggestions && suggestions.length > 0 && (
             <div className="absolute left-0 right-0 top-full z-50 mt-1.5 max-h-56 overflow-auto rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 shadow-lg">
-              <p className="border-b border-stone-100 px-3 py-2 text-xs font-medium text-stone-500">Gợi ý từ kho — chọn để tìm</p>
+              <p className="border-b border-stone-100 dark:border-stone-700 px-3 py-2 text-xs font-medium text-stone-500 dark:text-stone-400">Gợi ý từ kho — chọn để tìm</p>
               <ul className="py-1">
                 {suggestions.map((s, i) => (
                   <li key={i}>
                     <button
                       type="button"
-                      className="w-full px-3 py-2.5 text-left text-sm text-stone-700 hover:bg-brand/10"
+                      className="w-full px-3 py-2.5 text-left text-sm text-stone-700 dark:text-stone-200 hover:bg-brand/10"
                       onClick={() => {
                         if (debounceRef.current) clearTimeout(debounceRef.current)
                         setQuery(s)
@@ -542,7 +542,7 @@ export default function App() {
         {searchQuery && (
           <section className="mt-6">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-              <h2 className="text-base font-semibold text-stone-700">
+              <h2 className="text-base font-semibold text-stone-700 dark:text-stone-200">
                 Kết quả &quot;{searchQuery}&quot; · {activeTab || "Tất cả"} · {(activeTab ? (perCategory.find((c) => c.category === activeTab)?.count ?? displayedResults.length) : totalHits).toLocaleString("vi")} bản ghi
               </h2>
               <div className="flex flex-wrap items-center gap-1.5 print:hidden">
@@ -570,13 +570,13 @@ export default function App() {
                       {row._source_name}
                     </span>
                     <div className="flex items-center gap-0.5">
-                      <button type="button" onClick={() => navigator.clipboard.writeText(formatCitationAPA(row))} className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-600 print:hidden" title="Copy trích dẫn APA">
+                      <button type="button" onClick={() => navigator.clipboard.writeText(formatCitationAPA(row))} className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-700 hover:text-stone-600 dark:hover:text-stone-200 print:hidden" title="Copy trích dẫn APA">
                         <FileText className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => copyRow(row)}
-                        className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-600"
+                        className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-700 hover:text-stone-600 dark:hover:text-stone-200"
                         title="Sao chép"
                       >
                         <Copy className="w-4 h-4" />
@@ -586,8 +586,8 @@ export default function App() {
                   <dl className="mt-3 grid gap-2 text-sm">
                     {getDisplayKeys(row).map((key) => (
                       <div key={key} className="flex gap-3">
-                        <dt className="w-28 shrink-0 text-stone-500">{key}:</dt>
-                        <dd className="min-w-0 text-stone-800 break-words">
+                        <dt className="w-28 shrink-0 text-stone-500 dark:text-stone-400">{key}:</dt>
+                        <dd className="min-w-0 text-stone-800 dark:text-stone-100 break-words">
                           {highlightText(row[key], searchQuery)}
                         </dd>
                       </div>
@@ -600,7 +600,7 @@ export default function App() {
                     const related = relatedByIndex[originalIdx]
                     if (!hasAuthorOrSubject) return null
                     return (
-                      <div className="mt-4 border-t border-stone-100 pt-3">
+                      <div className="mt-4 border-t border-stone-100 dark:border-stone-700 pt-3">
                         <button
                           type="button"
                           onClick={() => fetchRelated(originalIdx, row)}
@@ -614,7 +614,7 @@ export default function App() {
                             {related.slice(0, 6).map((r, i) => (
                               <li key={i} className="border-l-2 border-brand/20 pl-3 text-sm">
                                 <span className="font-medium text-brand">{r._source_name}</span>
-                                <p className="truncate text-stone-600" title={getRowTitle(r)}>{getRowTitle(r)}</p>
+                                <p className="truncate text-stone-600 dark:text-stone-300" title={getRowTitle(r)}>{getRowTitle(r)}</p>
                               </li>
                             ))}
                           </ul>
