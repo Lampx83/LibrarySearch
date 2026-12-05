@@ -406,6 +406,53 @@ def search_post(body: SearchBody):
     return search(q=body.q, source=body.source, limit=min(body.limit, 500))
 
 
+class ExternalBody(BaseModel):
+    q: str
+    year_from: int | None = None
+    year_to: int | None = None
+    oa_only: bool = False
+    sources: list[str] | None = None
+    sort: str = "relevance"
+    limit: int = 25
+
+
+@app.get("/api/external/sources")
+def external_sources():
+    """Các nguồn bài báo bên ngoài đang bật."""
+    import external
+    return {"sources": external.available_sources()}
+
+
+@app.post("/api/external/search")
+def external_search(body: ExternalBody):
+    """Tìm bài báo khoa học trên nguồn mở bên ngoài (OpenAlex, Crossref, arXiv, Europe PMC…)."""
+    import external
+    q = (body.q or "").strip()
+    if len(q) < 2:
+        raise HTTPException(status_code=400, detail="Nhập ít nhất 2 ký tự")
+    if not _ext_limiter_ok():
+        raise HTTPException(status_code=429, detail="Hệ thống đang nhận nhiều lượt tìm, vui lòng thử lại sau ít phút")
+    yf = body.year_from if body.year_from and 1900 <= body.year_from <= 2100 else None
+    yt = body.year_to if body.year_to and 1900 <= body.year_to <= 2100 else None
+    sort = body.sort if body.sort in ("relevance", "year", "citations") else "relevance"
+    return external.search(q, yf, yt, body.oa_only, body.sources, sort, body.limit)
+
+
+_ext_calls: list[float] = []
+
+
+def _ext_limiter_ok(per_minute: int = 30) -> bool:
+    """Giới hạn chung toàn dịch vụ (khách không đăng nhập nên không giới hạn theo người được)."""
+    import time as _t
+    now = _t.time()
+    while _ext_calls and now - _ext_calls[0] > 60:
+        _ext_calls.pop(0)
+    if len(_ext_calls) >= per_minute:
+        return False
+    _ext_calls.append(now)
+    return True
+
+
 @app.get("/api/suggest")
 def suggest(
     q: str = Query(..., min_length=1),

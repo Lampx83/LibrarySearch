@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Dữ liệu nhúng (Excel/CSV) — dùng khi không mount volume
 COPY data /data
 
-COPY main.py .
+COPY main.py external.py ./
 
 ENV LIBRARY_DATA_DIR=/data
 

@@ -1,5 +1,6 @@
 import { BookOpen, Search, Loader2, Copy, History, Sparkles, BookMarked, Download, ArrowUpDown, Printer, Share2, FileText } from "lucide-react"
 import { useEffect, useState, useRef, useCallback, useMemo } from "react"
+import ExternalSearch from "./ExternalSearch"
 
 // API base:
 // - Khi nhúng trên AI Portal: dùng base do Portal tiêm (window.__DATA_API_BASE__),
@@ -174,6 +175,10 @@ export default function App() {
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [relatedByIndex, setRelatedByIndex] = useState<Record<number, SearchResult[]>>({})
   const [sortBy, setSortBy] = useState<"source" | "title">("source")
+  // Kho thư viện NEU (Excel/CSV) hoặc bài báo khoa học từ nguồn mở bên ngoài
+  const [mode, setMode] = useState<"library" | "external">(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mode") === "external" ? "external" : "library"
+  )
   const inputRef = useRef<HTMLInputElement>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const suggestDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -392,13 +397,33 @@ export default function App() {
         <BookOpen className="h-8 w-8 shrink-0 text-brand" />
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-stone-800 dark:text-stone-100">Tra cứu tài liệu thư viện</h1>
-          <p className="text-xs text-stone-500 dark:text-stone-400">Sách, tạp chí, ebook — ProQuest, Springer, Elsevier, Sách in</p>
+          <p className="text-xs text-stone-500 dark:text-stone-400">Sách, tạp chí, ebook, luận văn của thư viện và bài báo khoa học quốc tế</p>
         </div>
         <p className="ml-auto hidden text-xs text-stone-400 sm:block print:hidden">Phím tắt: / focus · Esc xóa</p>
       </header>
 
       <main className="min-h-0 flex-1 overflow-auto px-4 py-4 sm:px-6 sm:py-5">
         <div className="w-full">
+        <div className="mb-4 inline-flex rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 p-1 text-sm font-medium print:hidden" role="tablist">
+          {([
+            ["library", "Tài liệu thư viện"],
+            ["external", "Bài báo khoa học quốc tế"],
+          ] as const).map(([m, label]) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              onClick={() => setMode(m)}
+              className={`rounded-lg px-3.5 py-1.5 transition-colors ${mode === m ? "bg-brand text-white shadow-sm" : "text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-700"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {mode === "external" ? (
+          <ExternalSearch api={API} initialQuery={searchQuery || query} />
+        ) : (<>
         {/* Ô tìm kiếm — luôn nổi bật */}
         <div className="relative rounded-2xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 p-4 shadow-sm sm:p-5" ref={suggestBoxRef}>
           <div className="relative">
@@ -649,6 +674,15 @@ export default function App() {
             Gõ ít nhất 2 ký tự để tìm trong {totalRows.toLocaleString()} bản ghi
           </p>
         )}
+        {searchQuery && (
+          <p className="mt-6 text-center text-sm text-stone-500 print:hidden">
+            Muốn tìm thêm bài báo khoa học quốc tế về chủ đề này?{" "}
+            <button type="button" onClick={() => setMode("external")} className="font-medium text-brand hover:underline">
+              Tìm trên OpenAlex, Crossref, arXiv…
+            </button>
+          </p>
+        )}
+        </>)}
         </div>
       </main>
     </div>
