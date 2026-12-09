@@ -145,7 +145,7 @@ TRANSLATE_SYSTEM = (
 def translate_query(q: str) -> str | None:
     if not LLM_BASE_URL or not looks_vietnamese(q):
         return None
-    key = "tr:" + fold(q).strip()
+    key = "tr:" + unicodedata.normalize("NFC", q.lower()).strip()  # giữ dấu: «vi mô» ≠ «vĩ mô»
     hit = _cache_get(key)
     if hit is not None:
         return hit or None
@@ -397,7 +397,7 @@ def search(q: str, year_from: int | None = None, year_to: int | None = None, oa_
     q = re.sub(r"\s+", " ", q or "").strip()[:300]
     wanted = [s for s in (sources or SOURCES.keys()) if s in SOURCES] or list(SOURCES)
     opts = {"year_from": year_from, "year_to": year_to, "oa_only": oa_only, "limit": max(5, min(limit, 50))}
-    ckey = json.dumps([fold(q), year_from, year_to, oa_only, sorted(wanted), opts["limit"]])
+    ckey = json.dumps([unicodedata.normalize("NFC", q.lower()), year_from, year_to, oa_only, sorted(wanted), opts["limit"]])
     cached = _cache_get("s:" + ckey)
     if cached is not None:
         res = dict(cached)

@@ -1,6 +1,7 @@
 import { BookOpen, Search, Loader2, Copy, History, Sparkles, BookMarked, Download, ArrowUpDown, Printer, Share2, FileText } from "lucide-react"
 import { useEffect, useState, useRef, useCallback, useMemo } from "react"
 import ExternalSearch from "./ExternalSearch"
+import OerSearch from "./OerSearch"
 
 // API base:
 // - Khi nhúng trên AI Portal: dùng base do Portal tiêm (window.__DATA_API_BASE__),
@@ -175,10 +176,11 @@ export default function App() {
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [relatedByIndex, setRelatedByIndex] = useState<Record<number, SearchResult[]>>({})
   const [sortBy, setSortBy] = useState<"source" | "title">("source")
-  // Kho thư viện NEU (Excel/CSV) hoặc bài báo khoa học từ nguồn mở bên ngoài
-  const [mode, setMode] = useState<"library" | "external">(() =>
-    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mode") === "external" ? "external" : "library"
-  )
+  // Kho thư viện NEU (Excel/CSV), bài báo khoa học hoặc học liệu mở (sách, giáo trình) từ nguồn bên ngoài
+  const [mode, setMode] = useState<"library" | "external" | "oer">(() => {
+    const m = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("mode") : null
+    return m === "external" || m === "oer" ? m : "library"
+  })
   const inputRef = useRef<HTMLInputElement>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const suggestDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -397,7 +399,7 @@ export default function App() {
         <BookOpen className="h-8 w-8 shrink-0 text-brand" />
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-stone-800 dark:text-stone-100">Tra cứu tài liệu thư viện</h1>
-          <p className="text-xs text-stone-500 dark:text-stone-400">Sách, tạp chí, ebook, luận văn của thư viện và bài báo khoa học quốc tế</p>
+          <p className="text-xs text-stone-500 dark:text-stone-400">Sách, tạp chí, ebook, luận văn của thư viện; bài báo khoa học và học liệu mở quốc tế</p>
         </div>
         <p className="ml-auto hidden text-xs text-stone-400 sm:block print:hidden">Phím tắt: / focus · Esc xóa</p>
       </header>
@@ -408,6 +410,7 @@ export default function App() {
           {([
             ["library", "Tài liệu thư viện"],
             ["external", "Bài báo khoa học quốc tế"],
+            ["oer", "Học liệu mở"],
           ] as const).map(([m, label]) => (
             <button
               key={m}
@@ -423,6 +426,8 @@ export default function App() {
         </div>
         {mode === "external" ? (
           <ExternalSearch api={API} initialQuery={searchQuery || query} />
+        ) : mode === "oer" ? (
+          <OerSearch api={API} initialQuery={searchQuery || query} />
         ) : (<>
         {/* Ô tìm kiếm — luôn nổi bật */}
         <div className="relative rounded-2xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 p-4 shadow-sm sm:p-5" ref={suggestBoxRef}>
@@ -674,11 +679,24 @@ export default function App() {
             Gõ ít nhất 2 ký tự để tìm trong {totalRows.toLocaleString()} bản ghi
           </p>
         )}
+        {searchQuery && !loading && totalHits < 10 && (
+          <div className="mt-6 rounded-xl border border-brand/20 bg-brand/5 px-4 py-3 text-center text-sm text-stone-600 dark:text-stone-300 print:hidden">
+            Thư viện có ít tài liệu cho chủ đề này. Thử tìm giáo trình, sách đọc miễn phí trong{" "}
+            <button type="button" onClick={() => setMode("oer")} className="font-medium text-brand hover:underline">
+              Học liệu mở (OpenStax, Open Library…)
+            </button>
+            .
+          </div>
+        )}
         {searchQuery && (
-          <p className="mt-6 text-center text-sm text-stone-500 print:hidden">
-            Muốn tìm thêm bài báo khoa học quốc tế về chủ đề này?{" "}
+          <p className="mt-4 text-center text-sm text-stone-500 print:hidden">
+            Tìm thêm về chủ đề này:{" "}
             <button type="button" onClick={() => setMode("external")} className="font-medium text-brand hover:underline">
-              Tìm trên OpenAlex, Crossref, arXiv…
+              bài báo khoa học quốc tế
+            </button>
+            {" · "}
+            <button type="button" onClick={() => setMode("oer")} className="font-medium text-brand hover:underline">
+              giáo trình, sách mở
             </button>
           </p>
         )}

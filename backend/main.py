@@ -438,6 +438,38 @@ def external_search(body: ExternalBody):
     return external.search(q, yf, yt, body.oa_only, body.sources, sort, body.limit)
 
 
+class OerBody(BaseModel):
+    q: str
+    year_from: int | None = None
+    year_to: int | None = None
+    pdf_only: bool = False
+    sources: list[str] | None = None
+    sort: str = "relevance"
+    limit: int = 25
+
+
+@app.get("/api/oer/sources")
+def oer_sources():
+    """Các nguồn học liệu mở (sách, giáo trình) đang bật."""
+    import oer
+    return {"sources": oer.available_sources()}
+
+
+@app.post("/api/oer/search")
+def oer_search(body: OerBody):
+    """Tìm sách / giáo trình mở bên ngoài (OpenStax, Open Library, OpenAlex)."""
+    import oer
+    q = (body.q or "").strip()
+    if len(q) < 2:
+        raise HTTPException(status_code=400, detail="Nhập ít nhất 2 ký tự")
+    if not _ext_limiter_ok():
+        raise HTTPException(status_code=429, detail="Hệ thống đang nhận nhiều lượt tìm, vui lòng thử lại sau ít phút")
+    yf = body.year_from if body.year_from and 1900 <= body.year_from <= 2100 else None
+    yt = body.year_to if body.year_to and 1900 <= body.year_to <= 2100 else None
+    sort = body.sort if body.sort in ("relevance", "year") else "relevance"
+    return oer.search(q, yf, yt, body.pdf_only, body.sources, sort, body.limit)
+
+
 _ext_calls: list[float] = []
 
 
