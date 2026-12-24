@@ -194,7 +194,7 @@ export default function App() {
         setLoadingSources(false)
       })
       .catch(() => {
-        setError("Không kết nối được backend. Chạy: cd backend && uvicorn main:app --reload --port 8001")
+        setError("Chưa kết nối được dữ liệu thư viện. Vui lòng thử lại sau ít phút.")
         setLoadingSources(false)
       })
   }, [])

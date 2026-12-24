@@ -23,6 +23,12 @@ body {
 
 html, body { height: 100%; }
 
+/* Điện thoại: nút đủ lớn để chạm (trừ nút dạng liên kết nằm trong câu), ô nhập 16px để iPhone không tự phóng to. */
+@media (max-width: 767px) and (pointer: coarse) {
+  button:not([class*="hover:underline"]) { min-height: 44px; min-width: 44px; }
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px !important; }
+}
+
 @media print {
   body { background: #fff; }
 }
