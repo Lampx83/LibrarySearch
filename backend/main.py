@@ -6,12 +6,14 @@ from pathlib import Path
 from typing import Any
 import os
 import re
+import threading
 import unicodedata
 
 import pandas as pd
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 
 load_dotenv()
@@ -116,11 +118,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Kết quả một lần tìm nặng 0,8–1,4 MB khi chưa nén.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
+
 # Cache: { "source_id": { "name": str, "df": DataFrame } }
 _sources: dict[str, dict[str, Any]] = {}
+_load_lock = threading.Lock()
+
+
+@app.on_event("startup")
+def _warm_up() -> None:
+    """Nạp dữ liệu ngay khi khởi động để người tìm đầu tiên không phải chờ."""
+    threading.Thread(target=_load_sources, daemon=True).start()
 
 # Gợi ý thông minh: danh sách chuỗi (tên sách, tác giả, chủ đề) để autocomplete
 _suggestion_terms: list[str] = []
+_suggestion_keys: list[tuple[str, str]] = []  # (đã chuẩn hóa, đã bỏ dấu), song song với _suggestion_terms
 MAX_SUGGESTION_TERMS = 35_000
 SUGGESTION_COLUMN_PATTERNS = {
     "title": ["tên sách", "title", "nhan đề", "nhan de", "tên tạp chí", "tên học phần", "nhan ??", "nhan de"],
@@ -129,11 +142,27 @@ SUGGESTION_COLUMN_PATTERNS = {
 }
 
 
+_TONE = {new: old for new, old in zip(
+    "oà oá oả oã oạ oè oé oẻ oẽ oẹ uỳ uý uỷ uỹ uỵ".split(), "òa óa ỏa õa ọa òe óe ỏe õe ọe ùy úy ủy ũy ụy".split())}
+_TONE_RX = re.compile("|".join(_TONE))
+
+
 def _normalize_text(s: str) -> str:
-    """Chuẩn hóa Unicode (NFC) để tìm kiếm tiếng Việt chính xác."""
+    """Chuẩn hóa để tìm tiếng Việt chính xác: Unicode NFC, và hai kiểu đặt dấu «hoá»/«hóa», «thuỷ»/«thủy» về một."""
     if not s or not isinstance(s, str):
         return ""
-    return unicodedata.normalize("NFC", str(s).strip().lower())
+    return _TONE_RX.sub(lambda m: _TONE[m.group()], unicodedata.normalize("NFC", str(s).strip().lower()))
+
+
+def _fold(s: str) -> str:
+    """Bỏ dấu tiếng Việt: «Kinh tế vĩ mô» → «kinh te vi mo»."""
+    s = unicodedata.normalize("NFD", _normalize_text(s).replace("đ", "d"))
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def _name_key(s: str) -> str:
+    """«Nguyễn, Văn Ngọc» và «Nguyễn Văn Ngọc» là một."""
+    return " ".join(re.sub(r"[^\w\s]", " ", _normalize_text(s)).split())
 
 
 def _safe_read_csv(path: Path) -> pd.DataFrame | None:
@@ -209,22 +238,43 @@ def _build_blob(df: pd.DataFrame) -> pd.Series:
     return df[ordered].apply(join_row, axis=1)
 
 
-def _add_source(idx: int, name: str, df: pd.DataFrame | None) -> None:
+def _col(df: pd.DataFrame, name: str) -> pd.Series:
+    return df[name] if name in df.columns else pd.Series("", index=df.index)
+
+
+def _add_source(target: dict[str, dict[str, Any]], idx: int, name: str, df: pd.DataFrame | None) -> None:
     if df is None or df.empty:
         return
     df = _clean_df(df)
     df = _synthesize_canonical(df)
     source_id = str(idx) + "_" + re.sub(r"[^\w\-]", "_", name)[:40]
-    _sources[source_id] = {"name": name, "df": df, "blob": _build_blob(df), "category": _categorize(name)}
+    title, author, subject = _col(df, "Nhan đề"), _col(df, "Tác giả"), _col(df, "Chủ đề")
+    year = _col(df, "Năm XB").where(_col(df, "Năm XB") != "", _col(df, "Xuất bản"))
+    target[source_id] = {
+        "name": name, "df": df, "blob": _build_blob(df), "category": _categorize(name),
+        "title": title.map(_normalize_text), "title_fold": title.map(_fold),
+        "meta_fold": (title + " " + author + " " + subject).map(_fold),
+        "author_key": author.map(_name_key), "subject_key": subject.map(_name_key),
+        "year": pd.to_numeric(year.str.extract(r"((?:19|20)\d\d)\D*$")[0], errors="coerce").fillna(0),
+    }
 
 
 def _load_sources() -> dict[str, dict[str, Any]]:
     global _sources
     if _sources:
         return _sources
+    with _load_lock:  # người đến trong lúc đang nạp thì chờ, không nhận dữ liệu thiếu
+        if not _sources:
+            _sources = _read_sources()
+            _build_suggestion_terms()
+    return _sources
+
+
+def _read_sources() -> dict[str, dict[str, Any]]:
+    target: dict[str, dict[str, Any]] = {}
     root = Path(DATA_DIR)
     if not root.exists():
-        return {}
+        return target
     idx = 0
     for path in sorted(root.iterdir()):
         if path.name.startswith("~$") or path.name.startswith("."):
@@ -232,7 +282,7 @@ def _load_sources() -> dict[str, dict[str, Any]]:
         suf = path.suffix.lower()
         try:
             if suf == ".csv":
-                _add_source(idx, path.stem, _safe_read_csv(path))
+                _add_source(target, idx, path.stem, _safe_read_csv(path))
                 idx += 1
             elif suf in (".xlsx", ".xls"):
                 # Đọc TẤT CẢ sheet; workbook nhiều sheet -> mỗi sheet 1 nguồn (đặt tên theo sheet).
@@ -240,12 +290,12 @@ def _load_sources() -> dict[str, dict[str, Any]]:
                 multi = len(sheets) > 1
                 for sname, df in sheets.items():
                     name = str(sname).strip() if multi else path.stem
-                    _add_source(idx, name, df)
+                    _add_source(target, idx, name, df)
                     idx += 1
-        except Exception:
+        except Exception as e:  # noqa: BLE001
+            print(f"Không đọc được {path.name}: {type(e).__name__}", flush=True)
             continue
-    _build_suggestion_terms()
-    return _sources
+    return target
 
 
 def _col_matches_pattern(col_name: str, patterns: list[str]) -> bool:
@@ -254,7 +304,7 @@ def _col_matches_pattern(col_name: str, patterns: list[str]) -> bool:
 
 
 def _build_suggestion_terms() -> None:
-    global _suggestion_terms
+    global _suggestion_terms, _suggestion_keys
     if _suggestion_terms:
         return
     seen: set[str] = set()
@@ -278,7 +328,7 @@ def _build_suggestion_terms() -> None:
                 if len(s) < 2 or len(s) > 300:
                     continue
                 for part in re.split(r"[;,]|\s*/\s*", s):
-                    part = part.strip()
+                    part = part.strip(' ".')
                     if 2 <= len(part) <= 200 and part.lower() not in seen:
                         seen.add(part.lower())
                         out.append(part)
@@ -286,6 +336,7 @@ def _build_suggestion_terms() -> None:
                             break
             if len(out) >= MAX_SUGGESTION_TERMS:
                 break
+    _suggestion_keys = [(_normalize_text(t), _fold(t)) for t in out]
     _suggestion_terms = out
 
 
@@ -319,6 +370,30 @@ def list_sources():
     }
 
 
+def _all_terms(text: pd.Series, terms: list[str]) -> pd.Series:
+    mask = pd.Series(True, index=text.index)
+    for t in terms:
+        mask &= text.str.contains(t, na=False, regex=False)
+    return mask
+
+
+def _title_score(title: str, query: str, terms: list[str]) -> int:
+    """Nhan đề khớp càng sát thì càng lên trước; khớp ở tóm tắt, chủ đề xếp sau."""
+    if not title:
+        return -1
+    whole = " ".join(re.sub(r"[^\w]+", " ", title).split())
+    whole = f" {re.sub(r'^(giáo trình|giao trinh|bài giảng|bai giang) ', '', whole)} "  # «Giáo trình X» ngang hàng với «X»
+    phrase = re.sub(r"^(giáo trình|giao trinh|bài giảng|bai giang) ", "", " ".join(re.sub(r"[^\w]+", " ", query).split()))
+    if phrase and whole.startswith(f" {phrase} "):
+        return 5
+    if phrase and f" {phrase} " in whole:
+        return 4
+    n = sum(f" {t} " in whole for t in terms)
+    if n == len(terms):
+        return 3
+    return 2 if all(t in title for t in terms) else 1 if n * 2 >= len(terms) and n else 0
+
+
 @app.get("/api/search")
 def search(
     q: str = Query(..., min_length=1),
@@ -343,13 +418,13 @@ def search(
     terms = [t for t in q_lower.split() if len(t) >= 1]
     if not terms:
         return {"query": q, "total": 0, "results": [], "per_source": []}
-    terms_escaped = [re.escape(t) for t in terms]
+    no_accent = _fold(q) == q_lower  # gõ không dấu: tìm cả trên nhan đề, tác giả, chủ đề đã bỏ dấu
 
     # Quét MỌI nguồn (không thoát sớm) để đếm đầy đủ theo nhóm/tab.
     # Mỗi nhóm giữ tối đa PER_CATEGORY_CAP bản ghi để tab nào cũng có nội dung.
     per_source: list[dict] = []
     cat_counts: dict[str, int] = {}
-    cat_records: dict[str, list[dict]] = {}
+    cat_hits: dict[str, list[tuple]] = {}
 
     for sid, data in sources.items():
         if source and sid != source:
@@ -359,22 +434,26 @@ def search(
         blob = data["blob"]  # chuỗi tìm kiếm đã chuẩn hóa/dòng (precompute lúc load)
         cat = data.get("category", "Khác")
         # Mỗi từ phải xuất hiện trong blob của dòng (AND across terms, bất kỳ cột nào).
-        mask = pd.Series([True] * len(df), index=df.index)
-        for term in terms_escaped:
-            mask &= blob.str.contains(term, na=False, regex=True)
+        mask = _all_terms(blob, terms)
+        if no_accent:
+            mask |= _all_terms(data["meta_fold"], terms)
         n_hits = int(mask.sum())
         if n_hits == 0:
             continue
-        hits = df[mask]
         cat_counts[cat] = cat_counts.get(cat, 0) + n_hits
         per_source.append({"_source_id": sid, "_source_name": name, "category": cat, "count": n_hits})
-        bucket = cat_records.setdefault(cat, [])
-        need = PER_CATEGORY_CAP - len(bucket)
-        if need > 0:
-            for _, row in hits.head(need).iterrows():
-                rec = _row_to_record(sid, name, row)
-                rec["_category"] = cat
-                bucket.append(rec)
+        titles = data["title_fold" if no_accent else "title"][mask]
+        ranked = pd.DataFrame({"score": titles.map(lambda t: _title_score(t, q_lower, terms)), "year": data["year"][mask]})
+        ranked = ranked.sort_values(["score", "year"], ascending=False, kind="stable").head(PER_CATEGORY_CAP)
+        cat_hits.setdefault(cat, []).extend((-sc, -y, sid, i) for i, sc, y in ranked.itertuples())
+
+    cat_records: dict[str, list[dict]] = {}
+    for cat, found in cat_hits.items():
+        found.sort(key=lambda h: h[:2])
+        for _, _, sid, i in found[:PER_CATEGORY_CAP]:
+            rec = _row_to_record(sid, sources[sid]["name"], sources[sid]["df"].loc[i])
+            rec["_category"] = cat
+            cat_records.setdefault(cat, []).append(rec)
 
     # Gộp kết quả theo thứ tự nhóm; đếm nhóm để dựng tab.
     results: list[dict] = []
@@ -497,19 +576,16 @@ def suggest(
     q_norm = _normalize_text(q)
     if not q_norm:
         return {"suggestions": []}
-    out: list[str] = []
-    for term in _suggestion_terms:
-        if q_norm in _normalize_text(term):
-            out.append(term)
-            if len(out) >= limit:
+    k = 1 if _fold(q) == q_norm else 0
+    first, rest = [], []
+    for term, keys in zip(_suggestion_terms, _suggestion_keys):
+        if keys[k].startswith(q_norm):
+            first.append(term)
+            if len(first) >= limit:
                 break
-    return {"suggestions": out}
-
-
-def _get_author_subject_keys(df: pd.DataFrame) -> tuple[list[str], list[str]]:
-    author_cols = [c for c in df.columns if _col_matches_pattern(str(c), SUGGESTION_COLUMN_PATTERNS["author"])]
-    subject_cols = [c for c in df.columns if _col_matches_pattern(str(c), SUGGESTION_COLUMN_PATTERNS["subject"])]
-    return author_cols, subject_cols
+        elif len(rest) < limit and q_norm in keys[k]:
+            rest.append(term)
+    return {"suggestions": (first + rest)[:limit]}
 
 
 @app.get("/api/related")
@@ -524,47 +600,34 @@ def related(
     sources = _load_sources()
     if source_id not in sources:
         return {"results": []}
-    author = (author or "").strip()
-    subject = (subject or "").strip()
-    title_exclude = _normalize_text(title or "")
-    if not author and not subject:
+    title_key = _name_key(title)
+    # Tác giả: khớp cả họ tên, không khớp riêng họ (nếu không, mọi người họ Nguyễn đều thành «cùng tác giả»)
+    authors = [a for a in (_name_key(x) for x in re.split(r"[;/\"]", author or "")) if " " in a][:3]
+    subjects = [x for x in dict.fromkeys(_name_key(x) for x in re.split(r"[;,/\"]", subject or "")) if len(x) >= 4][:4]
+    if not authors and not subjects:
         return {"results": []}
-    author_parts = [t for t in re.split(r"[;,/\s]+", author) if len(t) >= 2]
-    subject_parts = [t for t in re.split(r"[;,/\s]+", subject) if len(t) >= 2]
-    results: list[dict] = []
+    found: list[tuple] = []
     for sid, data in sources.items():
-        df = data["df"]
-        name = data["name"]
-        author_cols, subject_cols = _get_author_subject_keys(df)
-        for _, row in df.iterrows():
-            if len(results) >= limit:
-                break
-            row_title = ""
-            for c in df.columns:
-                cn = _normalize_text(str(c))
-                if "sách" in cn or "title" in cn or "nhan" in cn or "tên tạp chí" in cn:
-                    row_title = str(row.get(c, "")).strip()
-                    break
-            if title_exclude and _normalize_text(row_title) == title_exclude:
-                continue
-            match = False
-            if author_parts:
-                for c in author_cols:
-                    cell = _normalize_text(str(row.get(c, "")))
-                    for ap in author_parts:
-                        if ap in cell:
-                            match = True
-                            break
-            if not match and subject_parts:
-                for c in subject_cols:
-                    cell = _normalize_text(str(row.get(c, "")))
-                    for sp in subject_parts:
-                        if sp in cell:
-                            match = True
-                            break
-            if match:
-                results.append(_row_to_record(sid, name, row))
-    return {"results": results[:limit]}
+        score = pd.Series(0, index=data["df"].index)
+        for a in authors:
+            score += 3 * data["author_key"].str.contains(a, na=False, regex=False)
+        for x in subjects:
+            score += data["subject_key"].str.contains(x, na=False, regex=False)
+        top = pd.DataFrame({"score": score, "year": data["year"]})[score > 0]
+        top = top.sort_values(["score", "year"], ascending=False, kind="stable").head(limit * 3)
+        found.extend((-sc, -y, sid, i) for i, sc, y in top.itertuples())
+    found.sort(key=lambda h: h[:2])
+    results: list[dict] = []
+    seen = {title_key}
+    for _, _, sid, i in found:
+        key = _name_key(str(sources[sid]["df"].loc[i].get("Nhan đề", "")))
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        results.append(_row_to_record(sid, sources[sid]["name"], sources[sid]["df"].loc[i]))
+        if len(results) >= limit:
+            break
+    return {"results": results}
 
 
 if __name__ == "__main__":
