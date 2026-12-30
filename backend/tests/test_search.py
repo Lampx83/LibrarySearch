@@ -60,5 +60,20 @@ class T(unittest.TestCase):
         self.assertEqual(t, ["Hỏi đáp về kinh tế vĩ mô"])
 
 
+class DuLieu(unittest.TestCase):
+    """Dữ liệu thật đóng gói trong image."""
+
+    def test_sach_in_khong_mat_dau(self):
+        thu_muc = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
+        ten = [f for f in os.listdir(thu_muc) if f.startswith("Sách in") or f.endswith(".csv")]
+        self.assertTrue(ten)
+        for f in ten:
+            self.assertFalse(f.endswith(".csv"), f"{f}: tệp CSV cũ mất dấu tiếng Việt, đừng đưa lại")
+            df = pd.read_excel(os.path.join(thu_muc, f)).fillna("").astype(str)
+            self.assertIn("Nhan đề", df.columns)
+            self.assertFalse(df["Nhan đề"].str.contains(r"\w\?\w|\?\?", regex=True).any(), f)
+            self.assertFalse(df["Barcode"].duplicated().any(), f)
+
+
 if __name__ == "__main__":
     unittest.main()
