@@ -19,8 +19,8 @@
    - `IGPublishing.xlsx`
    - `Journal SAGE.xlsx`
    - `ProQuest Central NEU.xlsx`
-   - `Sách in ngoại văn(Sheet1).csv`
-   - `Sách in Việt văn(Sheet1).csv`
+   - `Dữ liệu 20072026.xlsx` (gồm sách in tiếng Việt, tiếng Anh)
+   - `Sách in bổ sung.xlsx` (30/12/2026): 136 cuốn chỉ có trong hai tệp CSV cũ, lấy lại nhan đề đủ dấu từ OPAC. Hai tệp cũ đã bỏ vì mất dấu tiếng Việt và trùng dữ liệu mới.
 
 ## Chạy ứng dụng
 
